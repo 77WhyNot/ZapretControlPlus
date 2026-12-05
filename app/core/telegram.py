@@ -7,8 +7,7 @@ WinDivert. Поэтому Telegram делается не отдельной ст
 
 Особенность Telegram: клиент общается с серверами по протоколу MTProto, где
 имени домена в пакете нет вообще. Опознать такой трафик по хостлисту нельзя,
-поэтому секции работают по списку подсетей Telegram с ключом
---dpi-desync-any-protocol=1.
+поэтому секции работают по списку подсетей Telegram.
 """
 
 from __future__ import annotations
@@ -138,7 +137,26 @@ def _sections(chosen_mode: str) -> list[list[str]]:
     return [web, mtproto, udp]
 
 
-def augment(tokens: list[str]) -> list[str]:
+def _lua_profiles(chosen_mode: str) -> list[str]:
+    mtproto = {
+        "split": ["--lua-desync=multisplit:pos=1:seqovl=568:seqovl_pattern=tls_4pda"],
+        "fake": ["--lua-desync=fake:blob=tls_google:repeats=6:tcp_seq=-10000:tcp_ack=-66000",
+                 "--lua-desync=multisplit:pos=1"],
+        "disorder": ["--lua-desync=multidisorder:pos=1,midsld"],
+    }[chosen_mode]
+    return [
+        "--name=Telegram Web", "--filter-tcp=443", f"--hostlist={hostlist_path()}",
+        "--payload=tls_client_hello", "--lua-desync=multisplit:pos=1:seqovl=681:seqovl_pattern=tls_google",
+        "--new",
+        "--name=Telegram MTProto", f"--filter-tcp={','.join(MTPROTO_PORTS)}",
+        f"--ipset={ipset_path()}", "--out-range=-n3", "--payload=all", *mtproto,
+        "--new",
+        "--name=Telegram UDP", "--filter-udp=443", f"--ipset={ipset_path()}",
+        "--payload=all", "--lua-desync=fake:blob=quic_google:repeats=6",
+    ]
+
+
+def augment(tokens: list[str], *, zapret2: bool = False) -> list[str]:
     """Дописать секции Telegram к аргументам выбранной стратегии."""
     if not is_enabled():
         return tokens
@@ -146,15 +164,26 @@ def augment(tokens: list[str]) -> list[str]:
     result = list(tokens)
 
     # Без порта 5222 в глобальном фильтре пакеты MTProto до нас не дойдут.
+    tcp_filter = "--wf-tcp-out=" if zapret2 else "--wf-tcp="
     for index, token in enumerate(result):
-        if token.startswith("--wf-tcp="):
+        if token.startswith(tcp_filter):
             ports = token.split("=", 1)[1]
             if EXTRA_WF_TCP not in re.split(r"[,\s]+", ports):
                 result[index] = f"{token},{EXTRA_WF_TCP}"
             break
 
-    for section in _sections(mode()):
-        result.extend(section)
+    if zapret2:
+        profiles = _lua_profiles(mode())
+        # Обрабатываем Telegram до общих профилей с IPSet или игровыми портами.
+        index = next((i for i, token in enumerate(result)
+                      if token.startswith(("--name=", "--filter-"))), None)
+        if index is None:
+            result.extend(["--new", *profiles])
+        else:
+            result[index:index] = [*profiles, "--new"]
+    else:
+        for section in _sections(mode()):
+            result.extend(section)
     return result
 
 

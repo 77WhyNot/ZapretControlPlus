@@ -8,12 +8,13 @@ ZapretCtrl (до версии 4.0 — Zapret Control+) распространя�
 
 | Компонент | Что делает | Условия |
 |---|---|---|
-| [zapret](https://github.com/bol-van/zapret) (`winws.exe`) | Сам обход DPI | По условиям проекта bol-van/zapret |
+| [zapret2](https://github.com/bol-van/zapret2) (`winws2.exe`) | Сам обход DPI | По условиям проекта bol-van/zapret2 |
 | [zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) | Стратегии, списки доменов и IP | По условиям проекта Flowseal |
 | [WinDivert](https://github.com/basil00/Divert) (`WinDivert.dll`, `WinDivert64.sys`) | Перехват сетевых пакетов | LGPL v3 / GPL v2 |
 | [Qt](https://www.qt.io/) и [PySide6](https://doc.qt.io/qtforpython/) | Графический интерфейс | LGPL v3 |
 | [sing-box](https://github.com/SagerNet/sing-box) `1.13.19` | Движок VPN: туннель, протоколы, маршрутизация по программам | **GPL-3.0** |
-| [tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy) `1.10.1` | Прокси Telegram через WebSocket; ядро включено в программу целиком (`app/vendor/tgwsproxy`) | **MIT** |
+| [tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy/tree/v1.12.0) `1.12.0` | Прокси Telegram через WebSocket, встроенный в программу (`app/vendor/tgwsproxy`) | **MIT** |
+| [HTTPX](https://github.com/encode/httpx) и [hyper-h2](https://github.com/python-hyper/h2) | Поддержка HTTP/2 в прокси Telegram | BSD-3-Clause / MIT |
 | [cryptography](https://github.com/pyca/cryptography) | Шифрование AES для прокси Telegram | Apache License 2.0 / BSD |
 | [certifi](https://github.com/certifi/python-certifi) | Корневые сертификаты для проверки TLS | MPL 2.0 |
 | [requests](https://github.com/psf/requests) | Сетевые запросы | Apache License 2.0 |

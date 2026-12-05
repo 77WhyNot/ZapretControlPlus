@@ -21,6 +21,7 @@ venv/
 # Локальные данные ядра, которые меняются при работе
 payload/zapret/lists/*-user.txt
 payload/zapret/utils/game_filter.enabled
+payload/zapret/utils/youtube_ws.enabled
 
 # Прочее
 .vscode/

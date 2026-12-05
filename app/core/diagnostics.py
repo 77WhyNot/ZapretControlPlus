@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Callable
 
 from app.core import logs, paths, winapi
-from app.core.constants import WINDIVERT_SERVICES, WINWS_EXE
+from app.core.constants import WINDIVERT_SERVICES, WINWS_EXES
 
 OK = "ok"
 WARN = "warn"
@@ -74,18 +74,12 @@ def check_admin() -> CheckResult:
 
 
 def check_core() -> CheckResult:
-    missing = [
-        name for name, path in (
-            ("bin\\winws.exe", paths.winws_path()),
-            ("bin\\WinDivert64.sys", paths.bin_dir() / "WinDivert64.sys"),
-            ("bin\\WinDivert.dll", paths.bin_dir() / "WinDivert.dll"),
-        ) if not path.exists()
-    ]
+    missing = paths.missing_core_files()
     if not missing:
         return CheckResult("core", "Файлы ядра zapret", OK, "Все файлы на месте.")
     return CheckResult(
         "core", "Файлы ядра zapret", ERROR,
-        "Не хватает файлов: " + ", ".join(missing) +
+        "Не хватает файлов: " + ", ".join(map(str, missing)) +
         ". Обычно их удаляет антивирус — добавьте папку программы в исключения.",
     )
 
@@ -186,7 +180,7 @@ def check_conflicting_bypass() -> CheckResult:
 
 
 def check_windivert() -> CheckResult:
-    winws_running = winapi.process_running(WINWS_EXE)
+    winws_running = any(winapi.process_running(name) for name in WINWS_EXES)
     stuck = [
         name for name in WINDIVERT_SERVICES
         if winapi.service_state(name) in ("running", "stopping")
@@ -201,7 +195,7 @@ def check_windivert() -> CheckResult:
 
     return CheckResult(
         "windivert", "Драйвер WinDivert", WARN,
-        "Драйвер остался загружен, хотя winws.exe не запущен. "
+        "Драйвер остался загружен, хотя winws не запущен. "
         "Это мешает следующему запуску.",
         fix_label="Выгрузить", fix=fix,
     )

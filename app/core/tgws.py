@@ -2,8 +2,8 @@
 
 Ядро — tg-ws-proxy от Flowseal (MIT), лежит в ``app/vendor/tgwsproxy``.
 Telegram Desktop подключается к 127.0.0.1:1443 как к обычному MTProto-прокси,
-а прокси заворачивает трафик в WebSocket до серверов Telegram. Сторонних
-серверов нет, данные остаются зашифрованными самим Telegram.
+а прокси заворачивает трафик Telegram в WebSocket. При необходимости
+ядро использует резервный маршрут, данные зашифрованы самим Telegram.
 
 Прокси крутится в отдельном потоке со своим циклом asyncio, чтобы не
 мешать интерфейсу; остановка — через событие внутри этого цикла.
@@ -199,14 +199,12 @@ class TgWsEngine:
             )
             self._thread.start()
 
-        if not self._ready.wait(START_TIMEOUT):
-            self.stop()
-            raise TgWsError("Прокси не ответил за отведённое время.")
-        if not self._bound:
-            message = self._error or "Прокси не смог открыть порт."
-            self._thread = None
-            raise TgWsError(message)
-        self._started_at = time.time()
+            if not self._ready.wait(START_TIMEOUT):
+                self.stop()
+                raise TgWsError("Прокси не ответил за отведённое время.")
+            if not self._bound:
+                raise TgWsError(self._error or "Прокси не смог открыть порт.")
+            self._started_at = time.time()
         logs.info(f"Telegram WS-прокси запущен на {HOST}:{self.port()}")
 
     def _thread_main(self, engine_module) -> None:
@@ -237,7 +235,6 @@ class TgWsEngine:
             logs.warn(f"Telegram WS-прокси остановился: {self._error}")
         finally:
             self._bound = False
-            self._ready.set()
             # Пул заготовленных WebSocket-соединений продолжает подключаться
             # и после остановки сервера — без отмены Python ругается на каждую
             # брошенную задачу при закрытии цикла.
@@ -257,6 +254,7 @@ class TgWsEngine:
             loop.close()
             self._loop = None
             self._stop_event = None
+            self._ready.set()
 
     def stop(self) -> None:
         with self._lock:
@@ -272,8 +270,9 @@ class TgWsEngine:
                     loop.call_soon_threadsafe(event.set)
                 except RuntimeError:
                     pass
-        thread.join(STOP_TIMEOUT)
-        with self._lock:
+            thread.join(STOP_TIMEOUT)
+            if thread.is_alive():
+                raise TgWsError("Прокси ещё закрывает соединения. Повторите через несколько секунд.")
             self._thread = None
             self._bound = False
         logs.info("Telegram WS-прокси остановлен")

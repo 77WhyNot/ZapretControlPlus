@@ -1,6 +1,9 @@
 # Работа приложения
 PySide6>=6.6,<7
 requests>=2.31
+certifi
+cryptography>=46.0.5
+httpx[http2]==0.28.1
 
 # Сборка
 pyinstaller>=6.0

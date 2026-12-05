@@ -200,7 +200,7 @@ Telegram Desktop подключается к маленькому MTProto-про
 Дальше программа обновляется сама: раз в сутки напоминает о новой версии, а по
 щелчку скачивает и ставит её. После обновления с 3.x окно на секунду откроется
 прежним обликом и «перекрасится» в новый, а значок на панели задач сменится сам. Ядро zapret со свежими стратегиями подтягивается
-автоматически; в установщике уже версия 1.10.3.
+автоматически; в установщике уже версия 2.0.0.
 
 ### Первый запуск VPN
 
@@ -221,7 +221,7 @@ Telegram Desktop подключается к маленькому MTProto-про
    программы
        │
        ├── напрямую ──────────────> интернет
-       │        └─ здесь работает zapret (winws + WinDivert)
+       │        └─ здесь работает zapret2 (winws2 + WinDivert)
        │
        ├── выбранные ── TUN ── sing-box ──> VPN-сервер ──> интернет   (туннель)
        │                          │  ▲ адреса серверов — в исключениях zapret
@@ -265,7 +265,7 @@ payload/singbox/ движок VPN (скачивается при сборке)
 
 ## Благодарности
 
-- [bol-van/zapret](https://github.com/bol-van/zapret) — технология обхода и `winws`.
+- [bol-van/zapret2](https://github.com/bol-van/zapret2) — движок `winws2`.
 - [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) — стратегии и списки.
 - [SagerNet/sing-box](https://github.com/SagerNet/sing-box) — движок VPN.
 - [Flowseal/tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy) — прокси Telegram через WebSocket.

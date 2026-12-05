@@ -33,7 +33,7 @@ from urllib.parse import urlsplit
 
 from app.core import logs, paths, winapi
 from app.core.autotest import STAGE_FULL, ProbeResult, StrategyScore, Target
-from app.core.constants import USER_AGENT
+from app.core.constants import USER_AGENT, WINWS_EXES
 from app.core.strategies import Strategy
 
 # Диапазоны портов для проверки: ниже динамических портов Windows
@@ -71,8 +71,9 @@ RESTORE_FILE = "restore-after-check.json"
 CREATE_NO_WINDOW = 0x08000000
 
 # Ключи, которые задают фильтр перехвата: их заменяет наш --wf-raw.
-WINDIVERT_KEYS = ("--wf-tcp=", "--wf-udp=", "--wf-raw-part=", "--wf-raw=", "--wf-l3=",
-                  "--wf-iface=", "--wf-save=")
+WINDIVERT_KEYS = ("--wf-tcp=", "--wf-udp=", "--wf-tcp-in=", "--wf-tcp-out=",
+                  "--wf-udp-in=", "--wf-udp-out=", "--wf-raw-part=", "--wf-raw-filter=",
+                  "--wf-raw=", "--wf-l3=", "--wf-iface=", "--wf-save=")
 
 EVENT_PHASE = "phase"          # (text)
 EVENT_BASELINE = "baseline"    # (list[ProbeResult]) — что открывается без обхода
@@ -308,14 +309,17 @@ def cleanup_leftovers() -> int:
     except (OSError, ValueError):
         records = []
     killed = 0
-    winws = str(paths.winws_path())
+    own_pids = {
+        pid for name in WINWS_EXES
+        for pid in winapi.find_processes_by_path(name, str(paths.bin_dir() / name))
+    } if records else set()
     for record in records if isinstance(records, list) else []:
         try:
             pid, started = int(record["pid"]), int(record["started"])
         except (KeyError, TypeError, ValueError):
             continue
         if started and winapi.process_started(pid) == started \
-                and pid in winapi.find_processes_by_path("winws.exe", winws):
+                and pid in own_pids:
             killed += winapi.kill_pid(pid)
     shutil.rmtree(_test_dir(), ignore_errors=True)
     if killed:
@@ -364,8 +368,8 @@ class ParallelTester:
         iface = winapi.physical_interface()
         if iface is None:
             raise ParallelUnavailable("Не найден сетевой адаптер с выходом в интернет.")
-        if not paths.winws_path().exists():
-            raise ParallelUnavailable("Не найден winws.exe.")
+        if not paths.core_is_valid():
+            raise ParallelUnavailable("Файлы ядра zapret отсутствуют или повреждены.")
 
         cleanup_leftovers()
         folder = _test_dir()

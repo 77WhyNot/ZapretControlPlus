@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.core import winapi
+from app.core.constants import WINWS_EXES
 
 # Системные процессы, которым в списке делать нечего.
 SYSTEM_PROCESSES = {
@@ -25,7 +26,7 @@ SYSTEM_PROCESSES = {
     "wudfhost.exe", "wmiprvse.exe", "securityhealthservice.exe", "msmpeng.exe",
     "nissrv.exe", "sppsvc.exe", "lsaiso.exe", "wlanext.exe", "smartscreen.exe",
     "applicationframehost.exe", "backgroundtaskhost.exe", "widgets.exe",
-    "sing-box.exe", "winws.exe", "zapretcontrolplus.exe",
+    "sing-box.exe", *WINWS_EXES, "zapretcontrolplus.exe",
 }
 
 # Программы, которые чаще всего заворачивают в туннель. Показываем их даже

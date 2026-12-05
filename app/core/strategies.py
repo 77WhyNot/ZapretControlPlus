@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.core import paths
+from app.core.constants import WINWS_EXES
 
 # Значения GameFilter, GameFilterTCP и GameFilterUDP считает game_filter_ports —
 # в точности как service.bat, вместе со своими диапазонами портов.
@@ -84,24 +85,30 @@ def _read_text(path: Path) -> str:
     return data.decode("utf-8", errors="replace")
 
 
-def _extract_command(text: str) -> str:
-    """Склеить строку запуска winws.exe из .bat (с учётом переносов через ^)."""
+_WINWS_COMMAND = re.compile(r'(?:winws2|winws)\.exe"', re.I)
+
+
+def _extract_command(text: str) -> tuple[str, str]:
+    """Склеить строку запуска из .bat с учётом переносов через ^."""
     lines = text.splitlines()
     start = -1
     for index, line in enumerate(lines):
         stripped = line.strip()
-        if stripped.startswith("::"):
+        if stripped.startswith("::") or stripped.lower().startswith("rem "):
             continue
-        if "winws.exe" in stripped:
+        if _WINWS_COMMAND.search(stripped):
             start = index
             break
     if start < 0:
-        raise StrategyError("в файле не найден запуск winws.exe")
+        raise StrategyError("в файле не найден запуск winws")
 
     parts: list[str] = []
     index = start
     while index < len(lines):
         line = lines[index].rstrip()
+        if not line or line.lstrip().startswith("::"):
+            index += 1
+            continue
         if line.endswith("^"):
             parts.append(line[:-1])
             index += 1
@@ -110,11 +117,8 @@ def _extract_command(text: str) -> str:
         break
     command = " ".join(parts)
 
-    marker = 'winws.exe"'
-    position = command.find(marker)
-    if position < 0:
-        raise StrategyError("не удалось отделить аргументы от команды запуска")
-    return command[position + len(marker):]
+    match = _WINWS_COMMAND.search(command)
+    return match.group()[:-1].lower(), command[match.end():]
 
 
 def _tokenize(raw: str) -> list[str]:
@@ -142,11 +146,13 @@ def _substitute(tokens: list[str], game_filter: str) -> list[str]:
     bin_prefix = str(paths.bin_dir()) + os.sep
     lists_prefix = str(paths.lists_dir()) + os.sep
     core_prefix = str(paths.core_dir()) + os.sep
+    lua_prefix = str(paths.core_dir() / "lua") + os.sep
 
     result: list[str] = []
     for token in tokens:
         token = token.replace("%BIN%", bin_prefix)
         token = token.replace("%LISTS%", lists_prefix)
+        token = token.replace("%LUA%", lua_prefix)
         token = token.replace("%~dp0", core_prefix)
         token = token.replace("%GameFilterTCP%", tcp)
         token = token.replace("%GameFilterUDP%", udp)
@@ -155,12 +161,55 @@ def _substitute(tokens: list[str], game_filter: str) -> list[str]:
     return result
 
 
+def _youtube_ws() -> tuple[list[str], list[str]]:
+    """Режим YouTube WS из service.bat в Flowseal 2.0.0."""
+    flag = paths.utils_dir() / "youtube_ws.enabled"
+    try:
+        settings = _read_text(flag)
+    except FileNotFoundError:
+        settings = "mode=ws-disorder"
+    match = re.search(r"^mode=([a-z][a-z0-9-]*)\s*$", settings, re.I | re.M)
+    mode = match.group(1).lower() if match else "disabled"
+    positions = {
+        "ws-fake": "1,midsld",
+        "ws-disorder": "1,midsld-1",
+        "ws-disorder2": "1,sld+2,midsld+2,endhost-3",
+    }
+    if mode not in positions:
+        return [], []
+
+    options = [
+        "--wf-tcp-empty=1", "--ipcache-hostname=1",
+        "--lua-init=@%LUA%wssize-compensate.lua", "--lua-init=@%LUA%wssize-retry.lua",
+    ]
+    actions = []
+    if mode == "ws-fake":
+        options.append("--blob=gz:0x00000000")
+        actions.append("--lua-desync=fake:blob=gz:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=5")
+    profile = [
+        "--name=GooglevideoWS", "--filter-tcp=443", "--hostlist-domains=googlevideo.com",
+        "--payload=all", "--in-range=-s1", "--lua-desync=wssize_first_retry",
+        "--lua-desync=wssize_compensate", "--in-range=x", "--lua-desync=wssize:wsize=1:scale=1",
+        "--payload=tls_client_hello", *actions,
+        f"--lua-desync=multidisorder:pos={positions[mode]}:ip_id=zero", "--new",
+    ]
+    return options, profile
+
+
 def parse_strategy(path: Path, game_filter: str = "off") -> Strategy:
     text = _read_text(path)
-    raw_args = _extract_command(text)
+    executable, raw_args = _extract_command(text)
     # В cmd без delayed expansion "^!" означает обычный "!".
     raw_args = raw_args.replace("^!", "!")
-    tokens = _substitute(_tokenize(raw_args), game_filter)
+    tokens = _tokenize(raw_args)
+    if executable == WINWS_EXES[0]:
+        # У службы рабочая папка Windows, а blobs.lua ищет файлы ядра.
+        tokens.insert(0, "--chdir")
+    if "%YoutubeWSOptions%" in tokens or "%YoutubeWSProfile%" in tokens:
+        options, profile = _youtube_ws()
+        replacements = {"%YoutubeWSOptions%": options, "%YoutubeWSProfile%": profile}
+        tokens = [arg for token in tokens for arg in replacements.get(token, [token])]
+    tokens = _substitute(tokens, game_filter)
 
     stem = path.stem
     match = re.search(r"\((.+)\)", stem)
@@ -230,14 +279,15 @@ def load_strategies(game_filter: str = "off") -> list[Strategy]:
         return []
 
     try:
-        signature = tuple(sorted(
-            (path.name, path.stat().st_mtime_ns)
-            for path in core.glob("*.bat")
-        ))
+        files = list(core.glob("*.bat"))
+        flag = paths.utils_dir() / "youtube_ws.enabled"
+        if flag.is_file():
+            files.append(flag)
+        signature = tuple(sorted((path.name, path.stat().st_mtime_ns) for path in files))
     except OSError:
         signature = ()
     # Порты игрового фильтра подставляются в аргументы — они тоже часть ключа.
-    key = (game_filter, game_filter_ports(game_filter), signature)
+    key = (game_filter, core, game_filter_ports(game_filter), signature)
     _checked[game_filter] = now
     cached = _cache.get(key)
     if cached is not None:
@@ -284,7 +334,7 @@ def build_command_line(strategy: Strategy) -> str:
     exe = paths.winws_path()
     # Telegram не отдельная стратегия, а добавка к выбранной: два winws
     # одновременно не уживаются из-за общего драйвера WinDivert.
-    tokens = telegram.augment(strategy.tokens)
+    tokens = telegram.augment(strategy.tokens, zapret2=exe.name == WINWS_EXES[0])
     parts = [f'"{exe}"'] + [quote_token(token) for token in tokens]
     return " ".join(parts)
 
@@ -430,9 +480,9 @@ def write_game_filter(mode: str, tcp_range: str | None = None,
     invalidate_cache()
 
 
-def local_core_version() -> str:
+def local_core_version(core: Path | None = None) -> str:
     """Версия ядра берётся из service.bat — это источник правды апстрима."""
-    service = paths.core_dir() / "service.bat"
+    service = (core if core is not None else paths.core_dir()) / "service.bat"
     if not service.exists():
         return "—"
     try:

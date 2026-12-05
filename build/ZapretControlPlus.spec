@@ -43,6 +43,7 @@ a = Analysis(
     datas=[
         (str(ROOT / "app" / "resources" / "icon.ico"), "resources"),
         (str(ROOT / "app" / "resources" / "icon.png"), "resources"),
+        (str(ROOT / "app" / "vendor" / "tgwsproxy" / "LICENSE"), "licenses/tg-ws-proxy"),
         # Шрифты оформления (SIL OFL) и снимки прежнего облика для «Что нового».
         (str(ROOT / "app" / "resources" / "fonts"), "resources/fonts"),
         (str(ROOT / "app" / "resources" / "legacy"), "resources/legacy"),

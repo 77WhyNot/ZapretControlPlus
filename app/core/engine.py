@@ -23,7 +23,7 @@ from app.core.constants import (
     SERVICE_REG_PATH,
     SERVICE_REG_VALUE,
     WINDIVERT_SERVICES,
-    WINWS_EXE,
+    WINWS_EXES,
 )
 from app.core.strategies import Strategy
 
@@ -136,16 +136,17 @@ class Engine:
                 pid=process.pid,
             )
 
-        external = winapi.find_processes(WINWS_EXE)
-        if external:
-            return Status(
-                running=True,
-                mode=MODE_PROCESS,
-                strategy_id="",
-                pid=external[0],
-                external=True,
-                detail="winws.exe запущен вне приложения",
-            )
+        for name in WINWS_EXES:
+            external = winapi.find_processes(name)
+            if external:
+                return Status(
+                    running=True,
+                    mode=MODE_PROCESS,
+                    strategy_id="",
+                    pid=external[0],
+                    external=True,
+                    detail=f"{name} запущен вне приложения",
+                )
 
         detail = ""
         if state is not None:
@@ -182,7 +183,7 @@ class Engine:
                token: object | None) -> None:
         if not paths.core_is_valid():
             raise EngineError(
-                "Не найдено ядро zapret (bin\\winws.exe). "
+                "Файлы ядра zapret отсутствуют или повреждены. "
                 "Переустановите программу или восстановите ядро на вкладке «Обновления»."
             )
         if not winapi.is_admin():
@@ -217,7 +218,7 @@ class Engine:
                 creationflags=winapi.CREATE_NO_WINDOW,
             )
         except OSError as exc:
-            raise EngineError(f"Не удалось запустить winws.exe: {exc}") from exc
+            raise EngineError(f"Не удалось запустить {paths.winws_path().name}: {exc}") from exc
 
         with self._lock:
             self._process = process
@@ -239,7 +240,7 @@ class Engine:
             with self._lock:
                 self._process = None
             raise EngineError(
-                f"winws.exe завершился сразу после запуска (код {process.returncode}). "
+                f"{paths.winws_path().name} завершился сразу после запуска (код {process.returncode}). "
                 "Подробности — в журнале."
             )
 
@@ -264,7 +265,7 @@ class Engine:
                 pass
             code = process.poll()
             if code not in (None, 0):
-                logs.warn(f"winws.exe завершился с кодом {code}")
+                logs.warn(f"winws завершился с кодом {code}")
             self._notify()
 
     def _start_service(self, strategy: Strategy) -> None:
@@ -345,9 +346,10 @@ class Engine:
                 if not quiet:
                     raise EngineError(str(exc)) from exc
 
-        if winapi.process_running(WINWS_EXE):
-            stopped_something = True
-            winapi.kill_processes(WINWS_EXE)
+        for name in WINWS_EXES:
+            if winapi.process_running(name):
+                stopped_something = True
+                winapi.kill_processes(name)
 
         if not keep_driver:
             self._cleanup_windivert()
@@ -359,7 +361,7 @@ class Engine:
 
     def _cleanup_windivert(self) -> None:
         """Драйвер иногда остаётся висеть и мешает следующему запуску."""
-        if winapi.process_running(WINWS_EXE):
+        if any(winapi.process_running(name) for name in WINWS_EXES):
             return
         for name in WINDIVERT_SERVICES:
             if not winapi.service_exists(name):

@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import ctypes
 import sys
+import threading
 import traceback
 
 from PySide6.QtCore import QLibraryInfo, Qt, QTimer, QTranslator
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from app.core import lists, logs, paths, updater, winapi
+from app.core import lists, logs, parallel, paths, updater, winapi
 from app.core.config import config
 from app.core.constants import APP_ID, APP_NAME, APP_VERSION
 
@@ -89,7 +90,10 @@ def _selftest() -> int:
     from app.core import autotest, diagnostics, strategies
     from app.ui.window import PAGES, MainWindow
 
-    print(f"стратегий: {len(strategies.load_strategies('off'))}")
+    items = strategies.load_strategies("off")
+    if not paths.core_is_valid() or not items:
+        raise SystemExit("комплект ядра zapret неполный")
+    print(f"стратегий: {len(items)}")
 
     # Сеть подгружается отложенно — убеждаемся, что библиотека попала в сборку.
     from app.core.lazy import requests as lazy_requests
@@ -173,7 +177,7 @@ def _selftest() -> int:
         tour.go(index)
         application.processEvents()
     tour.finish(skipped=True)
-    news = WhatsNew(window, window.context, whatsnew.changes_for(), "3.8.0")
+    news = WhatsNew(window, window.context, whatsnew.changes_for(), "4.0.0")
     news.start()
     application.processEvents()
     news.close_animated("close")
@@ -278,22 +282,22 @@ def main() -> int:
     # Копии winws от проверки стратегий, если программа упала посреди неё:
     # они держат фильтры перехвата и память. Снимаем только свои.
     try:
-        from app.core import parallel
-
         parallel.cleanup_leftovers()
-        # Служба, снятая на время той проверки, — ставим обратно в фоне:
-        # это пара секунд, окно их ждать не должно.
-        import threading
-
-        threading.Thread(target=parallel.restore_interrupted, daemon=True,
-                         name="restore-after-check").start()
     except Exception as exc:  # noqa: BLE001
         logs.warn(f"Не удалось прибрать за проверкой стратегий: {exc}")
 
     step("Проверка файлов ядра…", 0.15)
+    if paths.is_frozen():
+        try:
+            updater.restore_core_from_bundle()
+        except (OSError, RuntimeError) as exc:
+            logs.warn(f"Не удалось установить встроенное ядро: {exc}")
     if not paths.core_is_valid():
         logs.warn(f"Ядро zapret не найдено в {paths.core_dir()}")
     lists.ensure_user_lists()
+    # Службу, снятую при прошлой проверке, поднимаем после обновления файлов.
+    threading.Thread(target=parallel.restore_interrupted, daemon=True,
+                     name="restore-after-check").start()
     updater.uninstall_leftovers()
 
     step("Сборка интерфейса…", 0.45)

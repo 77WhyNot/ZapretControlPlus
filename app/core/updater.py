@@ -19,16 +19,18 @@ from pathlib import Path
 from typing import Callable
 
 from app.core import engine as engine_module
-from app.core import logs, net, paths, strategies
+from app.core import lists, logs, net, paths, strategies, winapi
 from app.core.config import config
 from app.core.constants import (
     APP_ID,
     APP_REPO,
     APP_VERSION,
+    SERVICE_NAME,
     UPSTREAM_ASSET_TEMPLATE,
     UPSTREAM_BRANCH,
     UPSTREAM_REPO,
     UPSTREAM_VERSION_PATH,
+    WINWS_EXES,
 )
 
 Progress = Callable[[str, int], None]
@@ -37,11 +39,14 @@ Progress = Callable[[str, int], None]
 PRESERVED = (
     "lists/list-general-user.txt",
     "lists/list-exclude-user.txt",
+    # В старых установках исключения могли править прямо в этом файле.
+    "lists/list-exclude.txt",
     "lists/ipset-exclude-user.txt",
     "lists/ipset-all.txt",
     "lists/ipset-all.txt.backup",
     "utils/game_filter.enabled",
     "utils/check_updates.enabled",
+    "utils/youtube_ws.enabled",
     # Списки Telegram добавлены нами — в релизах апстрима их нет.
     "lists/ipset-telegram.txt",
     "lists/list-telegram.txt",
@@ -121,40 +126,82 @@ def fetch_release_notes(repo: str, tag: str) -> str:
     return body[:4000]
 
 
-def _snapshot_preserved(core: Path, target: Path) -> None:
-    for relative in PRESERVED:
-        source = core / relative
-        if not source.exists():
-            continue
-        destination = target / relative
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            shutil.copy2(source, destination)
-        except OSError:
-            continue
-
-
-def _restore_preserved(source: Path, core: Path) -> None:
-    for relative in PRESERVED:
-        saved = source / relative
-        if not saved.exists():
-            continue
-        destination = core / relative
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            shutil.copy2(saved, destination)
-        except OSError:
-            continue
-
-
 def _find_payload_root(extracted: Path) -> Path:
     """В архиве апстрима содержимое лежит внутри одной папки."""
-    if (extracted / "bin" / "winws.exe").exists():
-        return extracted
-    for child in extracted.iterdir():
-        if child.is_dir() and (child / "bin" / "winws.exe").exists():
-            return child
-    raise RuntimeError("В архиве нет bin\\winws.exe — файл повреждён или это не zapret.")
+    for candidate in (extracted, *extracted.iterdir()):
+        if paths.core_is_valid(candidate) and (candidate / "general.bat").is_file():
+            return candidate
+    raise RuntimeError("В архиве нет полного комплекта файлов ядра zapret.")
+
+
+def _install_core_payload(payload: Path, report: Progress) -> None:
+    core = paths.core_dir()
+    engine = engine_module.engine
+    with engine.exclusive():
+        if engine.testing:
+            raise RuntimeError("Идёт проверка стратегий — обновление ядра поставлю позже.")
+
+        with tempfile.TemporaryDirectory(prefix="core-update-", dir=core.parent,
+                                         ignore_cleanup_errors=True) as tmp:
+            replacement = Path(tmp) / "new"
+            previous = Path(f"{tmp}.previous")
+            report("Сохранение ваших списков…", 75)
+            if core.is_dir():
+                _copy_tree(core, replacement)
+                for old in replacement.glob("*.bat"):
+                    old.unlink()
+                for name in WINWS_EXES:
+                    (replacement / "bin" / name).unlink(missing_ok=True)
+            _copy_tree(payload, replacement, preserve_existing=PRESERVED)
+
+            status = engine.status()
+            image = str(winapi.service_binpath(SERVICE_NAME) or "").lower()
+            own_service = any(
+                image.startswith((f'"{exe}"', f'{exe} ')) or image == exe
+                for exe in (str(core / "bin" / name).lower() for name in WINWS_EXES)
+            )
+            own_process = any(
+                status.pid in winapi.find_processes_by_path(name, str(core / "bin" / name))
+                for name in WINWS_EXES
+            ) if status.external else status.mode == engine_module.MODE_PROCESS
+            was_running = status.running and (own_service or own_process)
+            previous_mode = status.mode
+            previous_strategy = status.strategy_id or str(config.get("last_strategy"))
+            if was_running:
+                report("Остановка обхода…", 78)
+                engine.stop(quiet=True)
+            elif own_service:
+                # У остановленной службы остаётся командная строка старого ядра.
+                winapi.service_delete(SERVICE_NAME)
+
+            switched = False
+            try:
+                report("Установка файлов…", 80)
+                if core.exists():
+                    core.rename(previous)
+                replacement.rename(core)
+                switched = True
+                strategies.invalidate_cache()
+                lists.ensure_user_lists()
+                if was_running:
+                    report("Перезапуск обхода…", 96)
+                    _restart_after_update(engine, previous_strategy, previous_mode)
+            except (OSError, RuntimeError):
+                if switched and was_running:
+                    engine.stop(quiet=True)
+                if switched:
+                    core.rename(replacement)
+                if previous.exists():
+                    previous.rename(core)
+                strategies.invalidate_cache()
+                if was_running:
+                    try:
+                        _restart_after_update(engine, previous_strategy, previous_mode)
+                    except engine_module.EngineError as exc:
+                        logs.warn(f"Не удалось перезапустить прежнее ядро: {exc}")
+                raise
+            else:
+                shutil.rmtree(previous, ignore_errors=True)
 
 
 def install_core_update(info: UpdateInfo, progress: Progress | None = None) -> str:
@@ -167,9 +214,6 @@ def install_core_update(info: UpdateInfo, progress: Progress | None = None) -> s
 
     if not info.download_url:
         raise RuntimeError("Неизвестен адрес загрузки обновления.")
-
-    core = paths.core_dir()
-    engine = engine_module.engine
 
     with tempfile.TemporaryDirectory(prefix="zapret-update-") as tmp:
         tmpdir = Path(tmp)
@@ -190,43 +234,7 @@ def install_core_update(info: UpdateInfo, progress: Progress | None = None) -> s
         unpacked = tmpdir / "unpacked"
         with zipfile.ZipFile(archive) as zf:
             zf.extractall(unpacked)
-        payload = _find_payload_root(unpacked)
-
-        report("Остановка обхода…", 70)
-        # Остановка, замена файлов и перезапуск — одним куском. Проверка
-        # стратегий, начатая посередине, застала бы обход «выключенным» и
-        # не вернула бы его, а её копии winws брали бы файлы, которые мы меняем.
-        with engine.exclusive():
-            if engine.testing:
-                raise RuntimeError("Идёт проверка стратегий — обновление ядра поставлю позже.")
-            # Состояние — сейчас, а не до скачивания: за это время обход могли
-            # включить или выключить.
-            status = engine.status()
-            was_running = status.running and not status.external
-            previous_mode = status.mode
-            previous_strategy = status.strategy_id or str(config.get("last_strategy"))
-            engine.stop(quiet=True)
-
-            report("Сохранение ваших списков…", 75)
-            preserved = tmpdir / "preserved"
-            _snapshot_preserved(core, preserved)
-
-            report("Установка файлов…", 80)
-            core.mkdir(parents=True, exist_ok=True)
-            # Старые стратегии убираем, иначе исчезнувшие из релиза останутся навсегда.
-            for old in core.glob("*.bat"):
-                try:
-                    old.unlink()
-                except OSError:
-                    pass
-            _copy_tree(payload, core)
-
-            report("Возврат ваших настроек…", 92)
-            _restore_preserved(preserved, core)
-
-            if was_running:
-                report("Перезапуск обхода…", 96)
-                _restart_after_update(engine, previous_strategy, previous_mode)
+        _install_core_payload(_find_payload_root(unpacked), report)
 
     report("Готово", 100)
     new_version = core_version()
@@ -244,21 +252,21 @@ def _restart_after_update(engine, previous_strategy: str, previous_mode: str) ->
         if strategy is None:
             fallback = strategies.load_strategies(game_filter)
             strategy = fallback[0] if fallback else None
-        if strategy is not None:
-            config.set("last_strategy", strategy.id)
-    if strategy is not None:
-        try:
-            engine.start(strategy, previous_mode)
-        except engine_module.EngineError as exc:
-            logs.warn(f"Не удалось перезапустить обход: {exc}")
+    if strategy is None:
+        raise engine_module.EngineError("В ядре нет стратегии для запуска.")
+    engine.start(strategy, previous_mode)
+    if strategy.id != previous_strategy:
+        config.set("last_strategy", strategy.id)
 
 
-def _copy_tree(source: Path, destination: Path) -> None:
+def _copy_tree(source: Path, destination: Path, preserve_existing: tuple[str, ...] = ()) -> None:
     for item in source.rglob("*"):
         relative = item.relative_to(source)
         target = destination / relative
         if item.is_dir():
             target.mkdir(parents=True, exist_ok=True)
+            continue
+        if relative.as_posix() in preserve_existing and target.exists():
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -271,12 +279,14 @@ def _copy_tree(source: Path, destination: Path) -> None:
 
 
 def restore_core_from_bundle() -> bool:
-    """Восстановить ядро из копии, вшитой в установщик (аварийный сценарий)."""
+    """Установить комплект из установщика при первом запуске или обновлении."""
     fallback = paths.app_dir() / "core-backup"
-    if not (fallback / "bin" / "winws.exe").exists():
+    if not paths.core_is_valid(fallback) or not (fallback / "general.bat").is_file():
         return False
-    _copy_tree(fallback, paths.core_dir())
-    logs.info("Ядро восстановлено из резервной копии")
+    if paths.core_is_valid() and not is_newer(strategies.local_core_version(fallback), core_version()):
+        return False
+    _install_core_payload(fallback, lambda text, _: logs.info(text))
+    logs.info(f"Установлено встроенное ядро zapret {core_version()}")
     return True
 
 

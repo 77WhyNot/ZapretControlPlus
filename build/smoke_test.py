@@ -15,9 +15,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from app.core import autotest, diagnostics, lists, strategies, updater  # noqa: E402
+from app.core import autotest, diagnostics, lists, paths, strategies, updater  # noqa: E402
 from app.core.config import config  # noqa: E402
 from app.ui import theme  # noqa: E402
+from app.vendor.tgwsproxy import __version__ as proxy_version  # noqa: E402
+from app.vendor.tgwsproxy import tg_ws_proxy  # noqa: E402
 
 
 def check_core() -> None:
@@ -25,9 +27,12 @@ def check_core() -> None:
     assert items, "не найдено ни одной стратегии"
     print(f"  стратегий: {len(items)}")
 
-    command = strategies.build_command_line(items[-1])
-    assert "winws.exe" in command, "в команде нет winws.exe"
-    assert "%BIN%" not in command and "%LISTS%" not in command, "остались подстановки"
+    assert paths.core_is_valid(), "комплект ядра неполный"
+    for item in items:
+        command = strategies.build_command_line(item)
+        assert command.startswith(f'"{paths.winws_path()}"'), "неверный путь к winws"
+        assert "%" not in command, f"остались подстановки в {item.id}"
+        assert "--new" in item.tokens, f"профили не разобраны в {item.id}"
     print(f"  длина команды: {len(command)} символов")
 
     print(f"  версия ядра: {strategies.local_core_version()}")
@@ -40,6 +45,8 @@ def check_core() -> None:
 
     assert updater.is_newer("1.10.1", "1.10.0")
     assert not updater.is_newer("1.9.0", "1.10.0")
+    assert callable(tg_ws_proxy.run_proxy)
+    print(f"  версия прокси Telegram: {proxy_version}")
 
 
 def check_themes() -> None:
@@ -79,7 +86,7 @@ def check_window() -> None:
         tour.go(index)
         application.processEvents()
     tour.finish(skipped=True)
-    news = WhatsNew(window, window.context, whatsnew.changes_for(), "3.8.0")
+    news = WhatsNew(window, window.context, whatsnew.changes_for(), "4.0.0")
     news.start()
     application.processEvents()
     news.close_animated("close")

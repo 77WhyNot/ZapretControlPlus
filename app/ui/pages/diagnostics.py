@@ -188,7 +188,7 @@ class DiagnosticsPage(Page):
         self.log_view.setReadOnly(True)
         self.log_view.setMinimumHeight(190)
         self.log_view.setPlaceholderText(
-            "Здесь появятся события запуска, вывод winws.exe и ошибки."
+            "Здесь появятся события запуска, вывод winws и ошибки."
         )
         card.add(self.log_view)
 

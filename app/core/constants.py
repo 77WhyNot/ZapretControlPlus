@@ -5,7 +5,7 @@ APP_NAME = "ZapretCtrl"
 # Технические имена прежние: по ним находятся настройки, автозапуск и
 # обновления — менять их значит потерять всё это у тех, кто обновился.
 APP_ID = "ZapretControlPlus"
-APP_VERSION = "4.0.0"
+APP_VERSION = "4.0.1"
 APP_EDITION = ""         # пометка рядом с версией (например, "beta"); пусто — обычный выпуск
 APP_AUTHOR = "ketamine"
 APP_AUTHOR_FULL = "Ivan Milyaev (ketamine)"
@@ -35,7 +35,7 @@ SERVICE_REG_PATH = r"System\CurrentControlSet\Services\zapret"
 SERVICE_REG_VALUE = "zapret-discord-youtube"
 
 WINDIVERT_SERVICES = ("WinDivert", "WinDivert14")
-WINWS_EXE = "winws.exe"
+WINWS_EXES = ("winws2.exe", "winws.exe")
 
 # Задача планировщика для автозапуска приложения с правами администратора.
 AUTOSTART_TASK = "ZapretControlPlus Autostart"

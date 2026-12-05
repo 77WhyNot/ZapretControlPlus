@@ -69,13 +69,13 @@ Name: "autostart"; Description: "Запускать программу вмес�
 
 [Files]
 Source: "..\dist\ZapretControlPlus\*"; DestDir: "{app}"; \
-    Excludes: "core,singbox"; \
+    Excludes: "core,core-backup,singbox"; \
     Flags: ignoreversion recursesubdirs createallsubdirs
 
-; Ядро zapret. onlyifdoesntexist бережёт списки пользователя и то ядро,
-; которое программа уже обновила сама из GitHub.
-Source: "..\payload\zapret\*"; DestDir: "{app}\core"; \
-    Flags: onlyifdoesntexist recursesubdirs createallsubdirs uninsneveruninstall
+; При запуске приложение установит этот комплект с сохранением списков и настроек.
+Source: "..\payload\zapret\*"; DestDir: "{app}\core-backup"; \
+    Excludes: "*-user.txt,*.bak,game_filter.enabled,youtube_ws.enabled"; \
+    Flags: ignoreversion recursesubdirs createallsubdirs
 
 ; Движок VPN. Обновляется только вместе с программой, поэтому ignoreversion.
 ; cache.db — кэш sing-box с машины, где собирали (он появляется, если движок
@@ -113,6 +113,9 @@ Filename: "{sys}\sc.exe"; Parameters: "delete zapret"; \
     Flags: runhidden; RunOnceId: "delsvc"
 Filename: "{sys}\taskkill.exe"; Parameters: "/f /im winws.exe"; \
     Flags: runhidden; RunOnceId: "killwinws"
+Filename: "powershell.exe"; \
+    Parameters: "-NoProfile -NonInteractive -Command ""Get-Process winws2 -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -eq '{app}\core\bin\winws2.exe' } | Stop-Process -Force"""; \
+    Flags: runhidden; RunOnceId: "killwinws2"
 ; Только свой sing-box — по пути к файлу, чужой клиент не трогаем.
 Filename: "powershell.exe"; \
     Parameters: "-NoProfile -NonInteractive -Command ""Get-Process sing-box -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -like '{app}\singbox\*' } | Stop-Process -Force"""; \
@@ -126,6 +129,7 @@ Filename: "{sys}\schtasks.exe"; Parameters: "/delete /f /tn ""ZapretControlPlus 
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\core"
+Type: filesandordirs; Name: "{app}\core-backup"
 Type: filesandordirs; Name: "{app}\singbox"
 Type: filesandordirs; Name: "{app}\_internal"
 Type: dirifempty; Name: "{app}"
