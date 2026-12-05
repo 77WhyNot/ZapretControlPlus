@@ -5,7 +5,7 @@ APP_NAME = "ZapretCtrl"
 # Технические имена прежние: по ним находятся настройки, автозапуск и
 # обновления — менять их значит потерять всё это у тех, кто обновился.
 APP_ID = "ZapretControlPlus"
-APP_VERSION = "4.0.1"
+APP_VERSION = "4.0.2"
 APP_EDITION = ""         # пометка рядом с версией (например, "beta"); пусто — обычный выпуск
 APP_AUTHOR = "ketamine"
 APP_AUTHOR_FULL = "Ivan Milyaev (ketamine)"

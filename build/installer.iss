@@ -140,12 +140,32 @@ Type: dirifempty; Name: "{app}"
 
 const
   UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{2B7A9E14-63D5-4C81-A0F2-9D4E6C1B8A55}_is1';
+  PersonalEditionMessage = 'Обнаружена личная сборка ZapretCtrl. Для обновления используйте её установщик.';
 
 var
   ActionPage: TInputOptionWizardPage;
   PrevVersion: String;
   PrevUninstaller: String;
   LeavingAfterUninstall: Boolean;
+
+function IsPersonalEdition(const InstallDir: String): Boolean;
+begin
+  Result := (InstallDir <> '') and DirExists(
+    AddBackslash(InstallDir) + '_internal\resources\claude-guard');
+end;
+
+function InitializeSetup(): Boolean;
+var
+  InstalledDir: String;
+begin
+  Result := True;
+  if RegQueryStringValue(HKLM, UninstallKey, 'InstallLocation', InstalledDir)
+    and IsPersonalEdition(InstalledDir) then
+  begin
+    SuppressibleMsgBox(PersonalEditionMessage, mbError, MB_OK, IDOK);
+    Result := False;
+  end;
+end;
 
 function PreviousInstallFound(): Boolean;
 begin
@@ -247,6 +267,11 @@ var
   Legacy: String;
 begin
   NeedsRestart := False;
+  if IsPersonalEdition(ExpandConstant('{app}')) then
+  begin
+    Result := PersonalEditionMessage;
+    Exit;
+  end;
   if IsAppRunning() then
   begin
     Exec('taskkill.exe', '/f /im {#AppExeName}', '', SW_HIDE,

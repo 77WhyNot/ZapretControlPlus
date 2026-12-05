@@ -126,6 +126,30 @@ class TgWsEngine:
         return value if 1 <= value <= 65535 else DEFAULT_PORT
 
     @staticmethod
+    def media_fallback() -> bool:
+        return bool(config.get("tg_ws_media_fallback", False))
+
+    def set_media_fallback(self, value: bool) -> None:
+        with self._lock:
+            previous = self.media_fallback()
+            if value == previous:
+                return
+            running = self.is_running()
+            if running:
+                self.stop()
+            config.set("tg_ws_media_fallback", value)
+            if running:
+                try:
+                    self.start()
+                except Exception as exc:
+                    config.set("tg_ws_media_fallback", previous)
+                    try:
+                        self.start()
+                    except Exception as rollback:
+                        raise TgWsError(f"{exc}. Прежний режим тоже не запустился: {rollback}") from exc
+                    raise
+
+    @staticmethod
     def secret() -> str:
         """Секрет прокси: создаётся один раз и хранится в настройках."""
         stored = str(config.get("tg_ws_secret", "") or "")
@@ -176,12 +200,17 @@ class TgWsEngine:
                 self.stop()
 
             from app.vendor.tgwsproxy import tg_ws_proxy as engine_module
-            from app.vendor.tgwsproxy.config import proxy_config
+            from app.vendor.tgwsproxy.config import ProxyConfig, proxy_config
 
             proxy_config.host = HOST
             proxy_config.port = self.port()
             proxy_config.secret = self.secret()
             proxy_config.fallback_cfproxy = True
+            redirects = ProxyConfig().dc_redirects
+            # Рекомендованный Flowseal режим при сбоях загрузки фото и видео.
+            if self.media_fallback():
+                redirects.pop(2, None)
+            proxy_config.dc_redirects = redirects
 
             if self._bridge is None:
                 self._bridge = _LogBridge()

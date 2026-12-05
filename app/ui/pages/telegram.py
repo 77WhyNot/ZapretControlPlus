@@ -82,9 +82,8 @@ class TelegramPage(Page):
         card.add(muted_label(
             "Программа поднимает на вашем компьютере маленький прокси, а Telegram "
             "подключается к нему как к обычному MTProto-прокси. Дальше трафик "
-            "уходит к серверам Telegram внутри WebSocket — провайдер видит "
-            "обычное шифрованное соединение с сайтом. Сторонних серверов нет, "
-            "данные шифрует сам Telegram."
+            "уходит к серверам Telegram внутри WebSocket. Резервный маршрут "
+            "может проходить через Cloudflare, содержимое шифрует сам Telegram."
         ))
 
         self.ws_status = faint_label("")
@@ -108,7 +107,17 @@ class TelegramPage(Page):
         ))
 
         self.ws_more = Collapsible("Дополнительно", self.context)
-        self.ws_more.set_hint("порт, советы")
+        self.ws_more.set_hint("фото и видео, порт")
+
+        self.media_fallback_switch = Switch(tgws.tgws_engine.media_fallback())
+        self.media_fallback_switch.toggled.connect(self._change_media_fallback)
+        self.ws_more.body.addWidget(SettingRow(
+            "Режим для фото и видео",
+            "Если картинки или видео загружаются через раз, попробуйте резервный "
+            "маршрут через Cloudflare. Работающий прокси перезапустится сам.",
+            self.media_fallback_switch,
+        ))
+        self.ws_more.body.addWidget(Divider())
 
         self.port_box = QSpinBox()
         self.port_box.setRange(1024, 65535)
@@ -123,8 +132,6 @@ class TelegramPage(Page):
         ))
         self.ws_more.body.addWidget(Divider())
         self.ws_more.body.addWidget(faint_label(
-            "Не грузятся фото и видео? Такое бывает на аккаунтах без Premium: "
-            "прокси сам переключается на резервный путь, подождите минуту. "
             "Ядро прокси — tg-ws-proxy от Flowseal, лицензия MIT."
         ))
         card.add(self.ws_more)
@@ -135,17 +142,45 @@ class TelegramPage(Page):
     def _toggle_ws(self, value: bool) -> None:
         if self._busy_ws:
             return
-        self._busy_ws = True
-        self.switch_ws.setEnabled(False)
-        self.ws_spinner.start()
+        self._set_ws_busy(True)
 
         def done(_ok: bool) -> None:
-            self._busy_ws = False
-            self.switch_ws.setEnabled(True)
+            self._set_ws_busy(False)
+
+        self._ws_worker = tgws_actions.toggle(self, self.context, value, done)
+
+    def _set_ws_busy(self, busy: bool) -> None:
+        self._busy_ws = busy
+        self.switch_ws.setEnabled(not busy)
+        self.media_fallback_switch.setEnabled(not busy)
+        self.port_box.setEnabled(not busy)
+        if busy:
+            self.ws_spinner.start()
+        else:
             self.ws_spinner.stop()
             self._sync_ws()
 
-        self._ws_worker = tgws_actions.toggle(self, self.context, value, done)
+    def _change_media_fallback(self, value: bool) -> None:
+        if self._busy_ws:
+            return
+        self._set_ws_busy(True)
+
+        def finish() -> None:
+            self.context.refresh_tgws(force=True)
+            self._set_ws_busy(False)
+
+        def success(_result) -> None:
+            finish()
+            self.context.ok("Режим для фото и видео " + ("включён" if value else "выключен"))
+
+        def failure(message: str) -> None:
+            finish()
+            self.context.error(message)
+
+        self._ws_worker = Worker(self)
+        self._ws_worker.finished.connect(success)
+        self._ws_worker.failed.connect(failure)
+        self._ws_worker.run(lambda: tgws.tgws_engine.set_media_fallback(value))
 
     def _change_port(self, value: int) -> None:
         config.set("tg_ws_port", int(value))
@@ -159,6 +194,9 @@ class TelegramPage(Page):
         self.switch_ws.blockSignals(True)
         self.switch_ws.setChecked(status.running, animate=False)
         self.switch_ws.blockSignals(False)
+        self.media_fallback_switch.blockSignals(True)
+        self.media_fallback_switch.setChecked(tgws.tgws_engine.media_fallback(), animate=False)
+        self.media_fallback_switch.blockSignals(False)
         self.btn_open.setEnabled(status.running)
 
         if status.running:
